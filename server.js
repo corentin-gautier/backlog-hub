@@ -98,7 +98,7 @@ function arrange({ categories, order }) {
 
 function state() {
 	const list = load();
-	return { categories: read().categories, projects: describe(list), alerts: alerts(list), doing: doing(list) };
+	return { categories: read().categories, projects: describe(list), alerts: alerts(list), doing: doing(list), version: require('./package.json').version };
 }
 
 function counts(dir) {

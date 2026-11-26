@@ -16,6 +16,7 @@ function take(state) {
 	projects = state.projects;
 	alerts = state.alerts || [];
 	doing = state.doing || [];
+	if (state.version) document.getElementById('version').textContent = `Backlog Hub ${state.version}`;
 }
 
 // Stored per browser: the open tabs and the one shown.
