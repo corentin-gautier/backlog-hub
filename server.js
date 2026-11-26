@@ -120,9 +120,13 @@ function counts(dir) {
 // The fields read from a task file's front matter.
 function frontMatter(text) {
 	const head = (text.match(/^---\n([\s\S]*?)\n---/) || [])[1] || '';
+	// A value on its line, or over the indented lines after it: a block scalar (title: >- or |) or a wrapped one.
 	const field = (key) => {
-		const value = (head.match(new RegExp(`^${key}:[ \\t]*(.*)$`, 'm')) || [])[1]?.trim() || '';
-		return value.replace(/^'(.*)'$/, (_, inner) => inner.replace(/''/g, "'")).replace(/^"(.*)"$/, '$1');
+		const [, first = '', rest = ''] = head.match(new RegExp(`^${key}:[ \\t]*(.*)\\n?((?:[ \\t]+.*(?:\\n|$))*)`, 'm')) || [];
+		const lines = rest.split('\n').map((l) => l.trim()).filter(Boolean);
+		const block = first.trim().match(/^([|>])[-+]?$/);
+		const value = block ? lines.join(block[1] === '|' ? '\n' : ' ') : [first.trim(), ...lines].join(' ').trim();
+		return value.replace(/^'(.*)'$/s, (_, inner) => inner.replace(/''/g, "'")).replace(/^"(.*)"$/s, '$1');
 	};
 	const block = (head.match(/^labels:[ \t]*\n((?:[ \t]+-.*\n?)*)/m) || [])[1] || '';
 	const inline = (head.match(/^labels:[ \t]*\[(.*)\]/m) || [])[1] || '';
