@@ -397,6 +397,13 @@ function closeTab(port) {
 	render();
 }
 
+// Cmd+W in the desktop app (its File menu): closes the shown project's tab; false on the home.
+function closeCurrentTab() {
+	if (!current) return false;
+	closeTab(current);
+	return true;
+}
+
 // A colour per project, picked from its name so it stays the same.
 function colour(name) {
 	let hash = 0;

@@ -116,6 +116,13 @@ function menu() {
 	};
 	const template = [
 		...(MAC ? [{ label: app.name, submenu: [{ role: 'about' }, { type: 'separator' }, atLogin, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }] : []),
+		{
+			label: 'File',
+			submenu: [
+				// The shown project's tab; on the home, the window as usual.
+				{ label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: () => win.webContents.executeJavaScript('closeCurrentTab()').then((closed) => closed || win.close(), () => win.close()) },
+			],
+		},
 		{ role: 'editMenu' },
 		{
 			label: 'View',
@@ -129,7 +136,7 @@ function menu() {
 				{ role: 'togglefullscreen' },
 			],
 		},
-		{ role: 'windowMenu' },
+		{ label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W', click: () => win.close() }, ...(MAC ? [{ type: 'separator' }, { role: 'front' }] : [])] },
 	];
 	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 

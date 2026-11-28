@@ -56,7 +56,7 @@ Plain HTML, CSS and JS in `public/` (`index.html`, `style.css`, `app.js`). Inter
 
 ## Tabs
 
-- Opening a project (its card) adds its tab; × on the tab closes it and drops its iframe. Closing the shown tab shows the next one, or Home.
+- Opening a project (its card) adds its tab; × on the tab closes it and drops its iframe. Closing the shown tab shows the next one, or Home. In the desktop app, Cmd+W (File › Close Tab) closes the shown tab; on Home it closes the window (Window › Close Window: Cmd+Shift+W).
 - Each open board loads in its own iframe, kept while its tab is open, so it stays where it was left.
 - The open tabs, their order and the shown one are remembered (`localStorage`) and reopened at launch.
 - Back to Home refreshes the list and counts.
