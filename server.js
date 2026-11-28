@@ -335,6 +335,7 @@ async function api(req, res) {
 	if (req.method === 'POST' && action === 'open') return send(res, 200, { ok: openLocal(project, (await body(req)).path) });
 	if (req.method === 'GET' && action === 'vault') return send(res, 200, vault.status(project));
 	if (req.method === 'POST' && action === 'vault') return send(res, 200, await vault.act(project, await body(req)));
+	if (req.method === 'GET' && action === 'files') return send(res, 200, await claude.files(project));
 	if (req.method === 'GET' && action === 'sessions') return send(res, 200, await claude.sessions(project));
 	if (req.method === 'DELETE' && action === 'claude') {
 		claude.stop(project.port);

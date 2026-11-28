@@ -13,6 +13,10 @@ const Claude = (() => {
 		plan: icon('M3 4.5h10M3 8h10M3 11.5h6'),
 		auto: icon('M9 1.8 3.8 9h4.1l-.9 5.2L12.2 7H8.1Z'),
 		send: icon('M8 12.5v-9M4 7.5l4-4 4 4'),
+		attach: icon('M13.2 7.6 8.1 12.7a3.3 3.3 0 0 1-4.7-4.7l5.4-5.4a2.2 2.2 0 0 1 3.1 3.1L6.5 11a1.1 1.1 0 0 1-1.6-1.6l4.8-4.8'),
+		file: icon('M4 1.8h5l3 3v9.4H4ZM9 1.8v3h3'),
+		folder: icon('M1.8 4V13h12.4V5.4H7.6L6.2 4Z'),
+		upload: icon('M8 10.5V2.5M5 5.3l3-2.8 3 2.8M2.5 10v3.5h11V10'),
 		stop: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg>',
 	};
 	const ORDER = ['default', 'acceptEdits', 'plan', 'auto'];
@@ -392,7 +396,7 @@ const Claude = (() => {
 	}
 
 	function sendState(panel) {
-		const empty = !panel.input.value.trim() && !panel.images.length;
+		const empty = !panel.input.value.trim() && !panel.images.length && !panel.files.length;
 		const stop = panel.busy && empty;
 		panel.sendButton.classList.toggle('stop', stop);
 		panel.sendButton.innerHTML = stop ? ICONS.stop : ICONS.send;
@@ -432,13 +436,17 @@ const Claude = (() => {
 			row.onclick = () => (closeMenu(panel), pick(item.value));
 			box.append(row);
 		}
+		popup(panel, chip, box, 340);
+		box.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+	}
+
+	// Shows a menu box after its button, no higher than the space between the panel's header and the composer.
+	function popup(panel, chip, box, height) {
 		chip.after(box);
 		chip.classList.add('open');
-		// No higher than the space between the panel's header and the composer.
-		box.style.maxHeight = `${Math.min(340, panel.el.querySelector('.composer').getBoundingClientRect().top - panel.log.getBoundingClientRect().top - 10)}px`;
-		box.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+		box.style.maxHeight = `${Math.min(height, panel.el.querySelector('.composer').getBoundingClientRect().top - panel.log.getBoundingClientRect().top - 10)}px`;
 		const outside = (event) => !box.contains(event.target) && !chip.contains(event.target) && closeMenu(panel);
-		const key = (event) => event.key === 'Escape' && (event.stopPropagation(), closeMenu(panel));
+		const key = (event) => event.key === 'Escape' && (event.stopPropagation(), closeMenu(panel), panel.input.focus());
 		document.addEventListener('pointerdown', outside, true);
 		document.addEventListener('keydown', key, true);
 		panel.menu = { chip, box, off: () => (document.removeEventListener('pointerdown', outside, true), document.removeEventListener('keydown', key, true)) };
@@ -455,7 +463,10 @@ const Claude = (() => {
 	function render(panel, event) {
 		switch (event.type) {
 			case 'user': {
-				const el = h('div', 'me', event.text);
+				const el = h('div', 'me');
+				el.append(...mentions(event.text));
+				if (event.attached?.length) el.prepend(h('div', 'files'));
+				for (const name of event.attached || []) el.firstChild.append(fileChip(name));
 				if (event.images?.length) {
 					const row = h('div', 'shots');
 					for (const src of event.images) row.append(Object.assign(h('img'), { src }));
@@ -463,6 +474,7 @@ const Claude = (() => {
 				}
 				return append(panel, el);
 			}
+			case 'context': return context(panel, event);
 			case 'text': {
 				setDraft(panel, '');
 				const el = h('div', 'ai md');
@@ -489,16 +501,20 @@ const Claude = (() => {
 				setBusy(panel, event.busy);
 				if (event.draft) setDraft(panel, event.draft);
 				info(panel, event);
+				context(panel, event.context);
 				setCommands(panel, event.commands || []);
 				panel.log.scrollTop = panel.log.scrollHeight;
 			}
 		}
 	}
 
-	// ---- images ----
-	// Dropped on the panel or pasted in the composer, shown above the input (× removes one), sent with the message.
+	// ---- attachments ----
+	// Images dropped on the panel or pasted, the project's files picked in the attach menu (sent as @ mentions),
+	// and files from the computer (a PDF or a text file, sent with their content): shown above the input
+	// (× removes one), sent with the next message.
 
 	const MAX_SIDE = 1568; // larger images are scaled down (Claude would anyway), keeping the message small
+	const MAX_TEXT = 512 * 1024;
 	function readImage(file) {
 		return new Promise((resolve) => {
 			const url = URL.createObjectURL(file);
@@ -515,27 +531,64 @@ const Claude = (() => {
 		});
 	}
 
-	function setImages(panel, images) {
+	const dataUrl = (file) => new Promise((resolve) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(reader.result);
+		reader.onerror = () => resolve(null);
+		reader.readAsDataURL(file);
+	});
+
+	// A file from the computer: a PDF as a data URL, a text file as its text; a binary one is refused.
+	async function readFile(file) {
+		if (file.type === 'application/pdf') return { name: file.name, pdf: await dataUrl(file) };
+		if (file.size > MAX_TEXT) return null;
+		const text = await file.text().catch(() => null);
+		return text != null && !text.includes('\0') ? { name: file.name, text } : null;
+	}
+
+	function fileChip(name, remove) {
+		const chip = h('span', 'file');
+		chip.innerHTML = name.endsWith('/') ? ICONS.folder : ICONS.file;
+		chip.title = name;
+		chip.append(h('span', '', name.replace(/\/$/, '').split('/').pop() + (name.endsWith('/') ? '/' : '')));
+		if (remove) {
+			const x = h('button', '', '×');
+			x.type = 'button';
+			x.title = 'Remove';
+			x.onclick = remove;
+			chip.append(x);
+		}
+		return chip;
+	}
+
+	// The thumbnails and the file chips above the input.
+	function setAttachments(panel, images = panel.images, files = panel.files) {
 		panel.images = images;
-		panel.shots.hidden = !images.length;
+		panel.files = files;
+		panel.shots.hidden = !images.length && !files.length;
 		panel.shots.replaceChildren(...images.map((src, i) => {
 			const item = h('span', 'shot');
 			const remove = h('button', '', '×');
 			remove.type = 'button';
 			remove.title = 'Remove';
-			remove.onclick = () => setImages(panel, panel.images.filter((_, j) => j !== i));
+			remove.onclick = () => setAttachments(panel, panel.images.filter((_, j) => j !== i));
 			item.append(Object.assign(h('img'), { src }), remove);
 			return item;
-		}));
+		}), ...files.map((f, i) => fileChip(f.path || f.name, () => setAttachments(panel, undefined, panel.files.filter((_, j) => j !== i)))));
 		sendState(panel);
 	}
 
-	async function addImages(panel, files) {
-		const images = (await Promise.all([...files].filter((f) => f.type.startsWith('image/')).map(readImage))).filter(Boolean);
-		if (images.length) setImages(panel, [...panel.images, ...images]), panel.input.focus();
+	async function addFiles(panel, list) {
+		list = [...list];
+		const images = (await Promise.all(list.filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type)).map(readImage))).filter(Boolean);
+		const files = (await Promise.all(list.filter((f) => !f.type.startsWith('image/')).map(readFile))).filter(Boolean);
+		if (images.length || files.length) setAttachments(panel, [...panel.images, ...images], [...panel.files, ...files]);
+		panel.input.focus();
 	}
 
-	function dropImages(panel) {
+	const attachPath = (panel, path) => !panel.files.some((f) => f.path === path) && setAttachments(panel, undefined, [...panel.files, { path }]);
+
+	function dropFiles(panel) {
 		const { el } = panel;
 		const files = (event) => [...(event.dataTransfer?.items || [])].some((i) => i.kind === 'file');
 		let depth = 0;
@@ -547,15 +600,175 @@ const Claude = (() => {
 			event.preventDefault();
 			depth = 0;
 			el.classList.remove('dropping');
-			addImages(panel, event.dataTransfer.files);
+			addFiles(panel, event.dataTransfer.files);
 		});
 		panel.input.addEventListener('paste', (event) => {
-			const images = [...event.clipboardData.files].filter((f) => f.type.startsWith('image/'));
-			if (!images.length) return;
+			const list = [...event.clipboardData.files];
+			if (!list.length) return;
 			event.preventDefault();
-			addImages(panel, images);
+			addFiles(panel, list);
 		});
 	}
+
+	// The message as sent: the project's files picked become @ mentions (Claude Code reads them in).
+	const withMentions = (text, files) => [text, files.filter((f) => f.path).map((f) => `@${f.path}`).join(' ')].filter(Boolean).join('\n\n');
+
+	// @path in a sent message, set apart.
+	function mentions(text) {
+		return (text || '').split(/((?:^|(?<=\s))@[^\s@]*[./][^\s@]*)/).map((part, i) => (i % 2 ? h('span', 'mention', part) : document.createTextNode(part)));
+	}
+
+	// ---- project files ----
+	// Listed by the server (git's files, else a walk), fetched when the attach menu or an @ opens and kept a short while.
+
+	function projectFiles(panel) {
+		if (panel.fileList && Date.now() - panel.fileList.at < 30000) return panel.fileList.list;
+		const list = api(`projects/${panel.port}/files`).catch(() => []).then((paths) => paths.map((path) => {
+			const lower = path.toLowerCase();
+			const base = lower.replace(/\/$/, '');
+			return { path, lower, base: base.slice(base.lastIndexOf('/') + 1) };
+		}));
+		panel.fileList = { at: Date.now(), list };
+		return list;
+	}
+
+	// Best matches first: the name starting with the query, then containing it, then the path containing it,
+	// then the letters in order; shorter paths first. Folders show only when the query asks for them.
+	function rank(list, query, limit = 50) {
+		const q = query.toLowerCase();
+		if (!q) return list.filter((f) => !f.path.endsWith('/')).sort((a, b) => a.path.length - b.path.length).slice(0, limit);
+		const score = (f) => {
+			if (f.base.startsWith(q)) return 0;
+			if (f.base.includes(q)) return 1;
+			if (f.lower.includes(q)) return 2;
+			let i = 0;
+			for (const c of f.lower) if (c === q[i] && ++i === q.length) return 3;
+			return -1;
+		};
+		const hits = [];
+		for (const f of list) {
+			const s = score(f);
+			if (s >= 0) hits.push([s, f]);
+		}
+		return hits.sort((a, b) => a[0] - b[0] || a[1].path.length - b[1].path.length).slice(0, limit).map(([, f]) => f);
+	}
+
+	function fileRow(f, on) {
+		const row = h('div', on ? 'cmd fileopt on' : 'cmd fileopt');
+		row.innerHTML = f.path.endsWith('/') ? ICONS.folder : ICONS.file;
+		const dir = f.path.replace(/\/$/, '');
+		row.append(h('b', '', dir.slice(dir.lastIndexOf('/') + 1) + (f.path.endsWith('/') ? '/' : '')), h('span', 'desc', dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : ''));
+		return row;
+	}
+
+	// The attach menu: a search over the project's files, and the computer's files (a file dialog).
+	async function attachMenu(panel) {
+		const chip = panel.attachButton;
+		const open = panel.menu;
+		closeMenu(panel);
+		if (open?.chip === chip) return;
+		const box = h('div', 'pick files');
+		const search = Object.assign(h('input'), { type: 'text', placeholder: 'Search the project’s files…', spellcheck: false });
+		const results = h('div', 'results');
+		const upload = h('button', 'opt upload');
+		upload.type = 'button';
+		upload.innerHTML = ICONS.upload;
+		upload.append(h('span', 'text', 'From the computer…'), h('span', 'hint', 'images, PDF, text'));
+		upload.onclick = () => (closeMenu(panel), panel.picker.click());
+		box.append(search, results, upload);
+		popup(panel, chip, box, 380);
+		search.focus();
+		let matches = [];
+		let pick = 0;
+		const pickOne = (f) => (closeMenu(panel), attachPath(panel, f.path), panel.input.focus());
+		const show = () => {
+			results.replaceChildren(...matches.map((f, i) => {
+				const row = fileRow(f, i === pick);
+				row.onmousedown = (event) => (event.preventDefault(), pickOne(f));
+				return row;
+			}));
+			if (!matches.length) results.append(h('div', 'none', panel.fileList ? 'No file found.' : '…'));
+			results.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+		};
+		const list = await projectFiles(panel);
+		const update = () => (matches = rank(list, search.value.trim()), (pick = 0), show());
+		search.oninput = update;
+		search.onkeydown = (event) => {
+			const n = matches.length;
+			if (n && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) pick = (pick + (event.key === 'ArrowDown' ? 1 : n - 1)) % n, show();
+			else if (event.key === 'Enter' && n) pickOne(matches[pick]);
+			else return;
+			event.preventDefault();
+		};
+		if (panel.menu?.box !== box) return; // closed while loading
+		update();
+	}
+
+	// ---- context window ----
+	// A ring with the share used; a click shows the breakdown (as /context) and Compact.
+
+	const tokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+	function context(panel, c) {
+		panel.context = c || null;
+		const button = panel.contextButton;
+		button.hidden = !c;
+		if (!c) return;
+		const share = c.max ? Math.min(c.tokens / c.max, 1) : 0;
+		const level = !c.max ? 'unknown' : share >= 0.9 ? 'full' : share >= 0.7 ? 'high' : '';
+		const r = 6.25;
+		const length = 2 * Math.PI * r;
+		button.className = `ctx ${level}`;
+		button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><circle class="track" cx="8" cy="8" r="${r}"/><circle class="used" cx="8" cy="8" r="${r}" stroke-dasharray="${(share * length).toFixed(2)} ${length.toFixed(2)}"/></svg>`;
+		button.append(h('span', '', c.max ? `${c.percentage ?? Math.round(share * 100)}%` : tokens(c.tokens)));
+		button.title = c.max ? `Context: ${tokens(c.tokens)} of ${tokens(c.max)} tokens used` : `Context: ${tokens(c.tokens)} tokens (window known after the next reply)`;
+		if (panel.menu?.chip === button) contextMenu(panel, true);
+	}
+
+	function contextMenu(panel, refresh) {
+		const button = panel.contextButton;
+		const c = panel.context;
+		const open = panel.menu;
+		closeMenu(panel);
+		if ((open?.chip === button && !refresh) || !c) return;
+		const box = h('div', 'pick right ctxbox');
+		const head = h('div', 'head');
+		head.append(h('b', '', 'Context window'), h('span', '', c.max ? `${tokens(c.tokens)} / ${tokens(c.max)} · ${c.percentage}%` : `${tokens(c.tokens)} tokens`));
+		box.append(head);
+		if (c.max && c.categories?.length) {
+			const bar = h('div', 'meter');
+			const rows = h('div', 'rows');
+			for (const cat of c.categories) {
+				const color = cat.kind === 'free' ? 'transparent' : cat.kind === 'buffer' ? 'var(--line)' : COLORS[cat.color] || 'var(--muted)';
+				const part = h('i');
+				part.style.cssText = `flex-grow: ${cat.tokens}; background: ${color}`;
+				bar.append(part);
+				const row = h('div', `row ${cat.kind}`);
+				const dot = h('i', 'dot');
+				dot.style.background = cat.kind === 'free' ? 'none' : color;
+				row.append(dot, h('span', 'name', cat.name), h('span', 'n', tokens(cat.tokens)));
+				rows.append(row);
+			}
+			box.append(bar, rows);
+		}
+		const compact = h('button', 'opt compact');
+		compact.type = 'button';
+		compact.disabled = panel.busy;
+		compact.append(h('span', 'text', 'Compact the conversation'), h('span', 'hint', '/compact'));
+		compact.onclick = () => (closeMenu(panel), send(panel, { type: 'send', text: '/compact' }));
+		box.append(compact);
+		popup(panel, button, box, 420);
+	}
+
+	// Claude Code's theme colours for the /context categories.
+	const COLORS = {
+		promptBorder: 'oklch(0.62 0.02 260)', inactive: 'oklch(0.7 0.01 260)', claude: 'oklch(0.68 0.15 45)', permission: 'oklch(0.6 0.16 265)',
+		planMode: 'oklch(0.6 0.118 184.7)', ide: 'oklch(0.62 0.13 230)', warning: 'oklch(0.75 0.15 75)', success: 'oklch(0.65 0.15 150)',
+		error: 'oklch(0.6 0.2 25)', autoAccept: 'oklch(0.585 0.233 292.7)', bashBorder: 'oklch(0.62 0.2 350)', suggestion: 'oklch(0.65 0.13 260)',
+		professionalBlue: 'oklch(0.58 0.14 250)', red_FOR_SUBAGENTS_ONLY: 'oklch(0.62 0.2 25)', blue_FOR_SUBAGENTS_ONLY: 'oklch(0.6 0.15 255)',
+		green_FOR_SUBAGENTS_ONLY: 'oklch(0.65 0.15 150)', yellow_FOR_SUBAGENTS_ONLY: 'oklch(0.78 0.15 90)', purple_FOR_SUBAGENTS_ONLY: 'oklch(0.6 0.2 300)',
+		orange_FOR_SUBAGENTS_ONLY: 'oklch(0.7 0.16 55)', pink_FOR_SUBAGENTS_ONLY: 'oklch(0.68 0.18 350)', cyan_FOR_SUBAGENTS_ONLY: 'oklch(0.7 0.12 200)',
+	};
 
 	// ---- slash commands ----
 
@@ -571,8 +784,14 @@ const Claude = (() => {
 		slashMenu(panel);
 	}
 
-	// The menu over the composer while the message is a lone "/word".
+	// The @word before the caret, for the file menu.
+	const atWord = (input) => (input.value.slice(0, input.selectionStart).match(/(?:^|\s)@([^\s@]*)$/) || [])[1];
+
+	// The menu over the composer while the message is a lone "/word", or the project's files after an @.
 	function slashMenu(panel) {
+		const at = atWord(panel.input);
+		if (at != null) return fileMenu(panel, at);
+		panel.suggest = 'command';
 		const query = (panel.input.value.match(/^\/(\S*)$/) || [])[1];
 		const box = panel.slash;
 		if (query == null) return (box.hidden = true, (panel.matches = []));
@@ -594,6 +813,35 @@ const Claude = (() => {
 		box.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 	}
 
+	async function fileMenu(panel, query) {
+		panel.suggest = 'file';
+		const list = await projectFiles(panel);
+		if (atWord(panel.input) !== query) return; // typed on meanwhile
+		const box = panel.slash;
+		panel.matches = rank(list, query, 30);
+		panel.pick = Math.min(panel.pick || 0, Math.max(panel.matches.length - 1, 0));
+		box.hidden = !panel.matches.length;
+		box.replaceChildren(...panel.matches.map((f, i) => {
+			const row = fileRow(f, i === panel.pick);
+			row.onmousedown = (event) => (event.preventDefault(), chooseFile(panel, f));
+			return row;
+		}));
+		box.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+	}
+
+	// Puts the file in place of the @word; a folder stays open to go on into it.
+	function chooseFile(panel, file) {
+		const { input } = panel;
+		const end = input.selectionStart;
+		const start = input.value.lastIndexOf('@', end - 1);
+		const insert = `@${file.path}${file.path.endsWith('/') ? '' : ' '}`;
+		input.value = input.value.slice(0, start) + insert + input.value.slice(end);
+		input.selectionStart = input.selectionEnd = start + insert.length;
+		panel.pick = 0;
+		input.dispatchEvent(new Event('input'));
+		input.focus();
+	}
+
 	// Picks a command: completes it, or sends it right away when it takes no argument (Enter).
 	function choose(panel, command, run) {
 		panel.input.value = `/${command.name} `;
@@ -607,7 +855,12 @@ const Claude = (() => {
 		if (panel.slash.hidden) return false;
 		const n = panel.matches.length;
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') panel.pick = (panel.pick + (event.key === 'ArrowDown' ? 1 : n - 1)) % n;
-		else if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') return event.preventDefault(), choose(panel, panel.matches[panel.pick], event.key === 'Enter'), true;
+		else if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+			event.preventDefault();
+			if (panel.suggest === 'file') chooseFile(panel, panel.matches[panel.pick]);
+			else choose(panel, panel.matches[panel.pick], event.key === 'Enter');
+			return true;
+		}
 		else if (event.key === 'Escape') panel.slash.hidden = true;
 		else return false;
 		event.preventDefault();
@@ -647,20 +900,25 @@ const Claude = (() => {
 			<form class="composer">
 				<div class="slash" hidden></div>
 				<div class="shots" hidden></div>
-				<textarea rows="1" placeholder="Message Claude…  / for commands" title="↵ send, ⇧↵ new line, Esc stop"></textarea>
-				<div class="bar"><button type="button" class="chip mode"></button><button type="button" class="chip model" hidden></button><button class="send idle"></button></div>
+				<textarea rows="1" placeholder="Message Claude…  / for commands, @ for files" title="↵ send, ⇧↵ new line, Esc stop"></textarea>
+				<div class="bar"><button type="button" class="tool attach" title="Add files to the message (or type @)">${ICONS.attach}</button><button type="button" class="chip mode"></button><span class="fill"></span><button type="button" class="ctx" hidden></button><button type="button" class="chip model" hidden></button><button class="send idle"></button></div>
+				<input type="file" multiple hidden>
 			</form>`;
 		el.querySelector('.where').textContent = box ? 'General conversation' : `· ${project?.place || ''}`;
 		(box || frames[port]).append(el);
 
 		const panel = (panels[port] = {
-			el, port, images: [], shots: el.querySelector('.composer .shots'), dir: project?.dir || '', place: project?.place || '', tools: {}, busy: false, commands: [], matches: [], pick: 0, models: [], choice: 'default',
+			el, port, images: [], files: [], context: null, shots: el.querySelector('.composer .shots'), dir: project?.dir || '', place: project?.place || '', tools: {}, busy: false, commands: [], matches: [], pick: 0, models: [], choice: 'default',
 			log: el.querySelector('.log'), typing: el.querySelector('.typing'), input: el.querySelector('textarea'),
 			slash: el.querySelector('.slash'), sendButton: el.querySelector('.send'), modelChip: el.querySelector('.model'), modeChip: el.querySelector('.mode'),
+			attachButton: el.querySelector('.attach'), contextButton: el.querySelector('.ctx'), picker: el.querySelector('input[type=file]'),
 		});
 		openLinks(panel);
 		follow(panel);
-		dropImages(panel);
+		dropFiles(panel);
+		panel.attachButton.onclick = () => attachMenu(panel);
+		panel.contextButton.onclick = () => contextMenu(panel);
+		panel.picker.onchange = () => (addFiles(panel, panel.picker.files), (panel.picker.value = ''));
 		const { input } = panel;
 		const grow = () => {
 			input.style.height = 'auto';
@@ -683,11 +941,12 @@ const Claude = (() => {
 		el.querySelector('form').onsubmit = (event) => {
 			event.preventDefault();
 			const text = input.value.trim();
-			if (!text && !panel.images.length) return panel.busy && send(panel, { type: 'stop' });
-			const local = !panel.images.length && LOCAL[(text.match(/^\/(\S+)$/) || [])[1]];
+			const attached = panel.images.length || panel.files.length;
+			if (!text && !attached) return panel.busy && send(panel, { type: 'stop' });
+			const local = !attached && LOCAL[(text.match(/^\/(\S+)$/) || [])[1]];
 			if (local) local.run(panel);
-			else send(panel, { type: 'send', text, images: panel.images });
-			setImages(panel, []);
+			else send(panel, { type: 'send', text: withMentions(text, panel.files), images: panel.images, files: panel.files.filter((f) => !f.path) });
+			setAttachments(panel, [], []);
 			input.value = '';
 			grow();
 			slashMenu(panel);

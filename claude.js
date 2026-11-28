@@ -4,6 +4,7 @@
 // and is resumed from its transcript after a restart.
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
 const { WebSocketServer } = require('ws');
 const platform = require('./platform');
 
@@ -23,7 +24,7 @@ const chats = new Map(); // port -> chat
 // ---- SDK messages -> page events ----
 // { type: 'user', text } { type: 'text', text } { type: 'delta', text } { type: 'tool', id, name, input }
 // { type: 'result', id, error, text, images? } { type: 'ask', id, name, input, title } { type: 'answered', id }
-// { type: 'busy', value } { type: 'info', model, mode } { type: 'commands', list } { type: 'error', text } { type: 'reset', events, ...state }
+// { type: 'busy', value } { type: 'context', tokens, max?, percentage?, categories? } { type: 'info', model, mode } { type: 'commands', list } { type: 'error', text } { type: 'reset', events, ...state }
 // Subagents: an Agent tool call is a block; the tool and result events of its work carry `parent` (the
 // Agent call's id); { type: 'agent', id, status?, text? } gives its end (completed, failed, stopped) and its report.
 
@@ -37,6 +38,12 @@ const commandOf = (text) => {
 const imagesOf = (content) => (Array.isArray(content) ? content : []).filter((b) => b.type === 'image' && b.source?.type === 'base64').map((b) => `data:${b.source.media_type};base64,${b.source.data}`);
 
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n'));
+
+// Files added from the computer: a text one goes as a text block wrapped in <attached-file name="…">, a PDF as a
+// document block titled with its name. The chat shows them by name, not their content.
+const ATTACHED = /^<attached-file name="([^"]*)">\n[\s\S]*\n<\/attached-file>$/;
+const attachedOf = (content) => (Array.isArray(content) ? content : []).flatMap((b) => (b.type === 'document' ? [b.title || 'document.pdf'] : b.type === 'text' && ATTACHED.test(b.text) ? [b.text.match(ATTACHED)[1]] : []));
+const ownText = (content) => (typeof content === 'string' ? content : content.filter((b) => b.type === 'text' && !ATTACHED.test(b.text)).map((b) => b.text).join('\n'));
 
 // A subagent's own work, for its block: its tool calls and their results; its hand-back is its report.
 function convertSub(message) {
@@ -85,10 +92,11 @@ function convert(message) {
 		// AskUserQuestion's answers, when the SDK gives them (live, not in a transcript read back).
 		const answers = message.tool_use_result?.answers;
 		if (results.length) return results.map((b) => ({ type: 'result', id: b.tool_use_id, error: Boolean(b.is_error), text: textOf(b.content).slice(0, 4000), ...(imagesOf(b.content).length ? { images: imagesOf(b.content) } : {}), ...(answers && results.length === 1 ? { answers } : {}) }));
-		const text = textOf(content);
+		const text = ownText(content || []);
 		const images = imagesOf(content);
-		if (message.isSynthetic || text.startsWith('<') || (!text && !images.length)) return [];
-		return [{ type: 'user', text, ...(images.length ? { images } : {}) }];
+		const attached = attachedOf(content);
+		if (message.isSynthetic || text.startsWith('<') || (!text && !images.length && !attached.length)) return [];
+		return [{ type: 'user', text, ...(images.length ? { images } : {}), ...(attached.length ? { attached } : {}) }];
 	}
 	return [];
 }
@@ -96,13 +104,14 @@ function convert(message) {
 // ---- one conversation ----
 
 function create(project) {
-	const chat = { project, sockets: new Set(), events: [], draft: '', busy: false, asks: new Map(), mode: null, model: '', choice: null, query: null, inbox: null, sessionId: remembered()[project.dir] || null };
+	const chat = { project, sockets: new Set(), events: [], draft: '', busy: false, asks: new Map(), mode: null, model: '', choice: null, context: null, query: null, inbox: null, sessionId: remembered()[project.dir] || null };
 	chats.set(project.port, chat);
 	return chat;
 }
 
 function emit(chat, event) {
 	if (event.type === 'delta') chat.draft += event.text;
+	else if (event.type === 'context') chat.context = event;
 	else if (!['busy', 'info', 'commands'].includes(event.type)) chat.events.push(event);
 	if (event.type === 'text') chat.draft = '';
 	const data = JSON.stringify(event);
@@ -124,7 +133,7 @@ async function startMode(chat) {
 	const mode = settings.permissions?.defaultMode;
 	chat.mode = chat.mode || (MODES.includes(mode) ? mode : 'default');
 }
-const snapshot = (chat) => ({ ...info(chat), type: 'reset', events: chat.events, draft: chat.draft, busy: chat.busy, sessionId: chat.sessionId, commands: commands.get(chat.project.dir) || [] });
+const snapshot = (chat) => ({ ...info(chat), type: 'reset', events: chat.events, draft: chat.draft, busy: chat.busy, context: chat.context, sessionId: chat.sessionId, commands: commands.get(chat.project.dir) || [] });
 
 // The models Claude Code offers (the same for every project), for the chat's model menu.
 let models = [];
@@ -151,11 +160,42 @@ async function loadCommands(chat) {
 	try {
 		setCommands(chat, await q.supportedCommands());
 		if (!models.length) setModels(await q.supportedModels()), emit(chat, info(chat));
+		// The default model's window, for the estimate of a conversation read back.
+		const c = await q.getContextUsage({ detail: 'summary' }).catch(() => null);
+		if (c) windows.set(modelKey(c.model), c.rawMaxTokens), withWindow(chat);
 	} catch (error) {
 		commands.delete(chat.project.dir);
 	} finally {
 		q.close();
 	}
+}
+
+// ---- context window ----
+// Measured by Claude Code after each turn (the /context figures, from the last response's usage); for a
+// conversation read back from its transcript, the tokens of its last reply (its window known once measured).
+const windows = new Map(); // model (without a [1m]-like suffix) -> window size
+const modelKey = (model) => String(model || '').replace(/\[.*\]$/, '');
+const used = (u) => (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0);
+
+async function measure(chat, q) {
+	const c = await q.getContextUsage({ detail: 'summary' }).catch(() => null);
+	if (!c || chat.query !== q) return;
+	windows.set(modelKey(c.model), c.rawMaxTokens);
+	const categories = c.categories.filter((x) => x.tokens > 0 && x.kind !== 'deferred').map((x) => ({ name: x.name, tokens: x.tokens, kind: x.kind, color: x.color }));
+	emit(chat, { type: 'context', tokens: c.totalTokens, max: c.rawMaxTokens, percentage: c.percentage, categories });
+}
+
+function estimate(chat, messages) {
+	const last = messages.findLast((m) => m.type === 'assistant' && !m.parent_tool_use_id && m.message?.usage);
+	chat.context = last ? { type: 'context', tokens: used(last.message.usage), model: last.message.model } : null;
+	withWindow(chat);
+}
+
+// The estimate's percentage, once its model's window is known.
+function withWindow(chat) {
+	const c = chat.context;
+	const max = c && !c.max && windows.get(modelKey(c.model));
+	if (max) emit(chat, { ...c, max, percentage: Math.round((c.tokens / max) * 100) });
 }
 
 // The transcript of the remembered conversation, shown before anything is sent.
@@ -176,6 +216,7 @@ async function loadHistory(chat) {
 	}
 	const withWork = (event) => [event, ...(event.type === 'tool' ? (work.get(event.id) || []).flatMap(withWork) : [])];
 	chat.events = messages.flatMap(convert).flatMap(withWork);
+	estimate(chat, messages);
 }
 
 // Messages from the page, fed to the SDK as its streaming input.
@@ -241,6 +282,7 @@ async function run(chat) {
 				chat.mode = message.permissionMode;
 				if (chat.sessionId !== message.session_id) remember(chat.project.dir, (chat.sessionId = message.session_id));
 				emit(chat, info(chat));
+				measure(chat, q);
 				q.supportedCommands().then((list) => setCommands(chat, list), () => {});
 				q.supportedModels().then((list) => (setModels(list), emit(chat, info(chat))), () => {});
 			} else if (message.type === 'system' && message.subtype === 'commands_changed') {
@@ -255,6 +297,7 @@ async function run(chat) {
 				if (message.subtype !== 'success' && !chat.interrupted) emit(chat, { type: 'error', text: (message.errors || []).join('\n') || message.subtype });
 				chat.interrupted = false;
 				setBusy(chat, false);
+				measure(chat, q);
 			} else if (message.type === 'assistant' || message.type === 'user') {
 				for (const event of convert(message)) if (event.type !== 'user') emit(chat, event);
 			}
@@ -277,12 +320,20 @@ function close(chat) {
 }
 
 const actions = {
-	// A message, with images dropped or pasted in the composer (data URLs).
-	send(chat, { text = '', images = [] }) {
+	// A message, with images dropped or pasted in the composer (data URLs) and files added from the computer
+	// ({ name, text } or { name, pdf: data URL }). The project's files go as @ mentions in the text.
+	send(chat, { text = '', images = [], files = [] }) {
 		const blocks = images.map((url) => url.match(/^data:(image\/(?:png|jpeg|gif|webp));base64,(.+)$/)).filter(Boolean)
 			.map(([, media_type, data]) => ({ type: 'image', source: { type: 'base64', media_type, data } }));
+		const name = (f) => String(f.name || 'file').replace(/["\n]/g, '');
+		for (const f of files) {
+			const pdf = typeof f.pdf === 'string' && f.pdf.match(/^data:application\/pdf;base64,(.+)$/);
+			if (pdf) blocks.push({ type: 'document', title: name(f), source: { type: 'base64', media_type: 'application/pdf', data: pdf[1] } });
+			else if (typeof f.text === 'string') blocks.push({ type: 'text', text: `<attached-file name="${name(f)}">\n${f.text}\n</attached-file>` });
+		}
 		if (!text.trim() && !blocks.length) return;
-		emit(chat, { type: 'user', text, ...(blocks.length ? { images: imagesOf(blocks) } : {}) });
+		const attached = attachedOf(blocks);
+		emit(chat, { type: 'user', text, ...(imagesOf(blocks).length ? { images: imagesOf(blocks) } : {}), ...(attached.length ? { attached } : {}) });
 		setBusy(chat, true);
 		if (!chat.inbox) run(chat);
 		const content = blocks.length ? [...blocks, ...(text.trim() ? [{ type: 'text', text }] : [])] : text;
@@ -314,6 +365,7 @@ const actions = {
 	async open(chat, { sessionId }) {
 		close(chat);
 		chat.events = [];
+		chat.context = null;
 		chat.sessionId = sessionId || null;
 		remember(chat.project.dir, chat.sessionId);
 		await loadHistory(chat);
@@ -364,10 +416,50 @@ function attach(server, findProject, origins, dataDir) {
 	});
 }
 
+// ---- files for the chat's attach menu and @ mentions ----
+// The project's files and folders (folders end with /), relative to it: git's tracked and untracked
+// ones without the ignored; else a walk of the folder (depth and count capped, the home is large).
+const MAX_FILES = 50000;
+const SKIP = new Set(['node_modules', 'Library', 'Applications', 'dist', 'build', 'vendor']);
+const fileLists = new Map(); // dir -> { at, list }
+
+const gitFiles = (dir) => new Promise((resolve) => execFile('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: dir, maxBuffer: 256 * 1024 * 1024 }, (error, out) => resolve(error ? null : out.split('\0').filter(Boolean).slice(0, MAX_FILES))));
+
+async function walk(root, depth = 4, cap = 8000) {
+	const out = [];
+	let level = [''];
+	for (let d = 0; d < depth && level.length && out.length < cap; d++) {
+		const next = [];
+		const read = await Promise.all(level.map((rel) => fs.promises.readdir(path.join(root, rel), { withFileTypes: true }).catch(() => [])));
+		for (const [i, entries] of read.entries()) {
+			const rel = level[i];
+			for (const e of entries) {
+				if (e.name.startsWith('.') || out.length >= cap) continue;
+				const name = rel + e.name;
+				if (e.isDirectory()) !SKIP.has(e.name) && next.push(`${name}/`);
+				else if (e.isFile()) out.push(name);
+			}
+		}
+		level = next;
+	}
+	return out;
+}
+
+async function files(project) {
+	const cached = fileLists.get(project.dir);
+	if (cached && Date.now() - cached.at < 30000) return cached.list;
+	const found = (await gitFiles(project.dir)) || (await walk(project.dir));
+	const dirs = new Set();
+	for (const file of found) for (let i = file.indexOf('/'); i > 0; i = file.indexOf('/', i + 1)) dirs.add(file.slice(0, i + 1));
+	const list = [...dirs, ...found];
+	fileLists.set(project.dir, { at: Date.now(), list });
+	return list;
+}
+
 // The same conversation in a terminal window.
 function openInTerminal(project) {
 	const id = chats.get(project.port)?.sessionId || remembered()[project.dir];
 	platform.terminal(project.dir, id ? `--resume ${id}` : '');
 }
 
-module.exports = { attach, stop, sessions, openInTerminal, stopAll: () => [...chats.keys()].forEach(stop) };
+module.exports = { attach, stop, sessions, files, openInTerminal, stopAll: () => [...chats.keys()].forEach(stop) };
