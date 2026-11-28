@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 — 2026-11-28
+
+### Features
+
+- **app:** Cmd+W closes the shown project tab ([59c9b05](https://github.com/corentin-gautier/backlog-hub/commit/59c9b05))
+- **chat:** plan usage gauge with its limits popup ([f25ec75](https://github.com/corentin-gautier/backlog-hub/commit/f25ec75))
+- **chat:** attach menu, @ file mentions and context window ring ([2033ece](https://github.com/corentin-gautier/backlog-hub/commit/2033ece))
+- **home:** app version at the bottom of the home page ([3b2e6cb](https://github.com/corentin-gautier/backlog-hub/commit/3b2e6cb))
+
+### Fixes
+
+- task titles written over several lines in the front matter ([694377b](https://github.com/corentin-gautier/backlog-hub/commit/694377b))
+
 ## 0.3.0 — 2026-11-24
 
 ### Features
