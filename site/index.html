@@ -20,7 +20,6 @@
 
 	/* Hero: stacked waves behind the title, the app drawn below */
 	.hero { position: relative; padding-top: clamp(3rem, calc(6.7 * var(--vw)), 6rem); }
-	.hero__waves { position: absolute; top: 2.5rem; right: 0; width: min(54%, 45rem); height: auto; aspect-ratio: 720 / 500; }
 	.hero__kicker { display: block; margin-bottom: 1.25rem; color: var(--muted); font: var(--t-tag)/1.5 var(--mono); letter-spacing: 0.02em; }
 	.hero__title { position: relative; }
 	.hero__title > span { display: block; }
@@ -142,7 +141,6 @@
 		.downloads > * { grid-column: span 6; }
 	}
 	@media (max-width: 61.99rem) {
-		.hero__waves { top: 5rem; width: 90%; opacity: 0.7; }
 		.claude-split .win { margin-top: 1rem; }
 	}
 </style>
@@ -165,7 +163,6 @@
 <main id="content">
 
 <section class="hero section grid">
-	<svg class="hero__waves" data-waves></svg>
 	<h1 class="hero__title display">
 		<small class="hero__kicker">For Backlog.md · macOS and Windows · Free and open source</small>
 		<span>Every <span class="voice-design">project</span>,</span>
