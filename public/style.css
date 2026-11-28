@@ -227,28 +227,26 @@ body.resizing iframe { pointer-events: none; }
 .claude .slash .desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .claude textarea { display: block; width: 100%; border: 0; outline: 0; resize: none; background: none; color: var(--text); font: inherit; line-height: 1.5; padding: 0 6px 0 0; min-height: 21px; }
 .claude textarea::placeholder { color: var(--faint); }
-.claude .bar { display: flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 12px; }
-.claude .chip { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; height: 26px; font: inherit; font-weight: 500; padding: 0 9px; border-radius: 13px; border: 0; background: none; color: var(--faint); }
-.claude .chip[hidden] { display: none; }
-.claude .chip svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-.claude button.chip { --tint: var(--muted); color: var(--tint); background: color-mix(in srgb, var(--tint) 10%, transparent); cursor: pointer; transition: background .15s; }
-.claude button.chip:hover { background: color-mix(in srgb, var(--tint) 18%, transparent); }
-.claude .chip[data-mode=acceptEdits] { --tint: oklch(0.585 0.233 292.717); } /* violet-500 */
-.claude .chip[data-mode=plan] { --tint: oklch(0.6 0.118 184.704); } /* teal-600 */
-.claude .chip[data-mode=auto] { --tint: oklch(0.666 0.179 58.318); } /* amber-600 */
+/* The composer's bar: every control the same quiet button (28px, an icon of 15px, muted), a soft background on
+   hover or while its menu is open; colour only for a state: a mode other than Ask, a limit or the context nearing full. */
+.claude .bar { display: flex; align-items: center; gap: 2px; margin: 10px 0 0 -6px; font-size: 12px; }
 .claude .bar .fill { flex: 1; }
-/* The attach button and the context ring: quiet until hovered. */
-.claude .bar .tool, .claude .bar .ctx { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; min-width: 26px; padding: 0 6px; border: 0; border-radius: 13px; background: none; color: var(--faint); font: inherit; font-weight: 500; cursor: pointer; transition: background .15s, color .15s; }
-.claude .bar .tool:hover, .claude .bar .ctx:hover, .claude .bar .tool.open, .claude .bar .ctx.open { background: var(--hover); color: var(--text); }
-.claude .bar .tool svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.claude .bar .ctx[hidden] { display: none; }
-.claude .ctx svg { width: 15px; height: 15px; transform: rotate(-90deg); fill: none; stroke-width: 2.2; }
+.claude .bar .chip, .claude .bar .tool, .claude .bar .ctx { --tint: var(--muted); flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; min-width: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--tint); font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s; }
+.claude .bar .tool { padding: 0; }
+.claude .bar :is(.chip, .tool, .ctx)[hidden] { display: none; }
+.claude .bar :is(.chip, .tool, .ctx):is(:hover, .open) { background: color-mix(in srgb, var(--tint) 12%, transparent); color: color-mix(in srgb, var(--tint) 70%, var(--text)); }
+.claude .bar :is(.chip, .tool, .ctx) svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.claude .bar .chip[data-mode=acceptEdits] { --tint: oklch(0.585 0.233 292.717); } /* violet-500 */
+.claude .bar .chip[data-mode=plan] { --tint: oklch(0.6 0.118 184.704); } /* teal-600 */
+.claude .bar .chip[data-mode=auto] { --tint: oklch(0.666 0.179 58.318); } /* amber-600 */
+.claude .bar .chip[data-mode]:not([data-mode=default]) { background: color-mix(in srgb, var(--tint) 10%, transparent); }
+.claude .bar .chip[data-mode]:not([data-mode=default]):is(:hover, .open) { background: color-mix(in srgb, var(--tint) 18%, transparent); }
+.claude .bar .high { --tint: oklch(0.666 0.179 58.318); }
+.claude .bar .full { --tint: oklch(0.577 0.245 27.325); }
+.claude .ctx svg { transform: rotate(-90deg); stroke-width: 2.2; }
 .claude .ctx .track { stroke: var(--line); }
-.claude .ctx .used { stroke: var(--muted); stroke-linecap: round; transition: stroke-dasharray .3s; }
-.claude .ctx.high .used { stroke: oklch(0.666 0.179 58.318); }
-.claude .ctx.full .used { stroke: oklch(0.577 0.245 27.325); }
-.claude .ctx.high { color: oklch(0.666 0.179 58.318); }
-.claude .ctx.full { color: oklch(0.577 0.245 27.325); }
+.claude .ctx .used { stroke: currentColor; transition: stroke-dasharray .3s; }
+.claude .ctx span { font-variant-numeric: tabular-nums; }
 .claude .caret { width: 5px; height: 5px; margin: -2px 0 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); opacity: .7; }
 .claude .chip.open .caret { transform: rotate(-135deg); margin-top: 3px; }
 
@@ -291,9 +289,6 @@ body.resizing iframe { pointer-events: none; }
 .claude .ctxbox .row.free .dot { border: 1px solid var(--line); }
 .claude .ctxbox .name { flex: 1; color: var(--muted); }
 .claude .ctxbox .n { color: var(--faint); font-variant-numeric: tabular-nums; }
-.claude .bar .tool[hidden] { display: none; }
-.claude .bar .usage.high { color: oklch(0.666 0.179 58.318); }
-.claude .bar .usage.full { color: oklch(0.577 0.245 27.325); }
 .claude .usagebox .none { color: var(--faint); padding: 2px 0 6px; }
 .claude .usagebox .limit { padding: 4px 0 6px; }
 .claude .usagebox .limit .top { display: flex; justify-content: space-between; margin-bottom: 5px; }
@@ -312,7 +307,7 @@ body.resizing iframe { pointer-events: none; }
 .claude .ctxbox .compact .text { flex-direction: row; justify-content: space-between; }
 .claude .ctxbox .compact:disabled { opacity: .5; cursor: default; }
 .claude .pick .check { flex: none; width: 14px; color: var(--accent); font-weight: 600; }
-.claude .send { flex: none; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 0; background: var(--accent); color: #fff; cursor: pointer; transition: background .15s, opacity .15s; }
+.claude .send { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: 4px; padding: 0; border-radius: 8px; border: 0; background: var(--accent); color: #fff; cursor: pointer; transition: background .15s, opacity .15s; }
 .claude .send svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .claude .send.idle { background: var(--line); color: var(--faint); cursor: default; }
 .claude .send.stop { background: var(--text); color: var(--bg); }
