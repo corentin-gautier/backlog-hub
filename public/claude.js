@@ -16,6 +16,7 @@ const Claude = (() => {
 		attach: icon('M13.2 7.6 8.1 12.7a3.3 3.3 0 0 1-4.7-4.7l5.4-5.4a2.2 2.2 0 0 1 3.1 3.1L6.5 11a1.1 1.1 0 0 1-1.6-1.6l4.8-4.8'),
 		file: icon('M4 1.8h5l3 3v9.4H4ZM9 1.8v3h3'),
 		folder: icon('M1.8 4V13h12.4V5.4H7.6L6.2 4Z'),
+		usage: icon('M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11.5l2.6-3.4M4.4 8.6l.8.5M8 6v.9M11.6 8.6l-.8.5'),
 		upload: icon('M8 10.5V2.5M5 5.3l3-2.8 3 2.8M2.5 10v3.5h11V10'),
 		stop: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg>',
 	};
@@ -475,6 +476,7 @@ const Claude = (() => {
 				return append(panel, el);
 			}
 			case 'context': return context(panel, event);
+			case 'usage': return usage(panel, event);
 			case 'text': {
 				setDraft(panel, '');
 				const el = h('div', 'ai md');
@@ -502,6 +504,7 @@ const Claude = (() => {
 				if (event.draft) setDraft(panel, event.draft);
 				info(panel, event);
 				context(panel, event.context);
+				if (event.usage) usage(panel, event.usage);
 				setCommands(panel, event.commands || []);
 				panel.log.scrollTop = panel.log.scrollHeight;
 			}
@@ -760,6 +763,69 @@ const Claude = (() => {
 		popup(panel, button, box, 420);
 	}
 
+	// ---- plan usage ----
+	// A gauge, tinted when a limit nears; a click shows the plan's limits (as /usage) with their reset times,
+	// and the conversation's cost while it runs. Asked again on each opening.
+
+	const when = (iso) => {
+		if (!iso) return '';
+		const d = new Date(iso);
+		const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+		return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
+	};
+	const level = (percent) => (percent >= 90 ? 'full' : percent >= 70 ? 'high' : '');
+
+	function usage(panel, u) {
+		panel.usage = u;
+		const top = Math.max(0, ...(u.limits || []).map((l) => l.percent));
+		const button = panel.usageButton;
+		button.hidden = !u.available && !u.session;
+		button.className = `tool usage ${level(top)}`;
+		button.title = u.limits?.length ? `Plan usage: ${u.limits.map((l) => `${l.label} ${l.percent}%`).join(', ')}` : 'Usage';
+		if (panel.menu?.chip === button) usageMenu(panel, true);
+	}
+
+	function usageMenu(panel, refresh) {
+		const button = panel.usageButton;
+		const u = panel.usage;
+		const open = panel.menu;
+		closeMenu(panel);
+		if (open?.chip === button && !refresh) return;
+		if (!refresh) send(panel, { type: 'usage', fresh: true });
+		const box = h('div', 'pick right ctxbox usagebox');
+		const head = h('div', 'head');
+		head.append(h('b', '', 'Plan usage'), h('span', '', u?.plan ? u.plan[0].toUpperCase() + u.plan.slice(1) : ''));
+		box.append(head);
+		if (!u) box.append(h('div', 'none', '…'));
+		else if (!u.available) box.append(h('div', 'none', 'No plan limits for this account.'));
+		for (const l of u?.limits || []) {
+			const row = h('div', `limit ${level(l.percent)}`);
+			const top = h('div', 'top');
+			top.append(h('span', 'name', l.label), h('span', 'n', `${l.percent}%`));
+			const meter = h('div', 'meter');
+			const fill = h('i');
+			fill.style.width = `${Math.min(l.percent, 100)}%`;
+			meter.append(fill);
+			row.append(top, meter, l.resets ? h('div', 'resets', `Resets ${when(l.resets)}`) : '');
+			box.append(row);
+		}
+		if (u?.extra) {
+			const money = (n) => (n / 10 ** u.extra.decimals).toLocaleString(undefined, { style: 'currency', currency: u.extra.currency || 'USD' });
+			const row = h('div', 'row extra');
+			row.append(h('span', 'name', 'Extra usage this month'), h('span', 'n', `${money(u.extra.used || 0)} / ${money(u.extra.limit || 0)}`));
+			box.append(row);
+		}
+		if (u?.session) {
+			const s = u.session;
+			const sep = h('div', 'sep');
+			const row = h('div', 'row');
+			row.append(h('span', 'name', 'This conversation'), h('span', 'n', `${s.cost.toLocaleString(undefined, { style: 'currency', currency: 'USD' })} · +${s.added} −${s.removed} lines`));
+			box.append(sep, row);
+		}
+		if (u?.at) box.append(h('div', 'resets updated', `Updated ${new Date(u.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`));
+		popup(panel, button, box, 420);
+	}
+
 	// Claude Code's theme colours for the /context categories.
 	const COLORS = {
 		promptBorder: 'oklch(0.62 0.02 260)', inactive: 'oklch(0.7 0.01 260)', claude: 'oklch(0.68 0.15 45)', permission: 'oklch(0.6 0.16 265)',
@@ -901,7 +967,7 @@ const Claude = (() => {
 				<div class="slash" hidden></div>
 				<div class="shots" hidden></div>
 				<textarea rows="1" placeholder="Message Claude…  / for commands, @ for files" title="↵ send, ⇧↵ new line, Esc stop"></textarea>
-				<div class="bar"><button type="button" class="tool attach" title="Add files to the message (or type @)">${ICONS.attach}</button><button type="button" class="chip mode"></button><span class="fill"></span><button type="button" class="ctx" hidden></button><button type="button" class="chip model" hidden></button><button class="send idle"></button></div>
+				<div class="bar"><button type="button" class="tool attach" title="Add files to the message (or type @)">${ICONS.attach}</button><button type="button" class="chip mode"></button><span class="fill"></span><button type="button" class="tool usage" title="Usage">${ICONS.usage}</button><button type="button" class="ctx" hidden></button><button type="button" class="chip model" hidden></button><button class="send idle"></button></div>
 				<input type="file" multiple hidden>
 			</form>`;
 		el.querySelector('.where').textContent = box ? 'General conversation' : `· ${project?.place || ''}`;
@@ -911,13 +977,14 @@ const Claude = (() => {
 			el, port, images: [], files: [], context: null, shots: el.querySelector('.composer .shots'), dir: project?.dir || '', place: project?.place || '', tools: {}, busy: false, commands: [], matches: [], pick: 0, models: [], choice: 'default',
 			log: el.querySelector('.log'), typing: el.querySelector('.typing'), input: el.querySelector('textarea'),
 			slash: el.querySelector('.slash'), sendButton: el.querySelector('.send'), modelChip: el.querySelector('.model'), modeChip: el.querySelector('.mode'),
-			attachButton: el.querySelector('.attach'), contextButton: el.querySelector('.ctx'), picker: el.querySelector('input[type=file]'),
+			attachButton: el.querySelector('.attach'), contextButton: el.querySelector('.ctx'), usageButton: el.querySelector('.usage'), picker: el.querySelector('input[type=file]'),
 		});
 		openLinks(panel);
 		follow(panel);
 		dropFiles(panel);
 		panel.attachButton.onclick = () => attachMenu(panel);
 		panel.contextButton.onclick = () => contextMenu(panel);
+		panel.usageButton.onclick = () => usageMenu(panel);
 		panel.picker.onchange = () => (addFiles(panel, panel.picker.files), (panel.picker.value = ''));
 		const { input } = panel;
 		const grow = () => {

@@ -24,7 +24,7 @@ const chats = new Map(); // port -> chat
 // ---- SDK messages -> page events ----
 // { type: 'user', text } { type: 'text', text } { type: 'delta', text } { type: 'tool', id, name, input }
 // { type: 'result', id, error, text, images? } { type: 'ask', id, name, input, title } { type: 'answered', id }
-// { type: 'busy', value } { type: 'context', tokens, max?, percentage?, categories? } { type: 'info', model, mode } { type: 'commands', list } { type: 'error', text } { type: 'reset', events, ...state }
+// { type: 'busy', value } { type: 'usage', plan, limits, extra?, session? } { type: 'context', tokens, max?, percentage?, categories? } { type: 'info', model, mode } { type: 'commands', list } { type: 'error', text } { type: 'reset', events, ...state }
 // Subagents: an Agent tool call is a block; the tool and result events of its work carry `parent` (the
 // Agent call's id); { type: 'agent', id, status?, text? } gives its end (completed, failed, stopped) and its report.
 
@@ -112,7 +112,7 @@ function create(project) {
 function emit(chat, event) {
 	if (event.type === 'delta') chat.draft += event.text;
 	else if (event.type === 'context') chat.context = event;
-	else if (!['busy', 'info', 'commands'].includes(event.type)) chat.events.push(event);
+	else if (!['busy', 'info', 'commands', 'usage'].includes(event.type)) chat.events.push(event);
 	if (event.type === 'text') chat.draft = '';
 	const data = JSON.stringify(event);
 	for (const socket of chat.sockets) if (socket.readyState === 1) socket.send(data);
@@ -133,7 +133,7 @@ async function startMode(chat) {
 	const mode = settings.permissions?.defaultMode;
 	chat.mode = chat.mode || (MODES.includes(mode) ? mode : 'default');
 }
-const snapshot = (chat) => ({ ...info(chat), type: 'reset', events: chat.events, draft: chat.draft, busy: chat.busy, context: chat.context, sessionId: chat.sessionId, commands: commands.get(chat.project.dir) || [] });
+const snapshot = (chat) => ({ ...(planUsage ? { usage: { type: 'usage', ...planUsage } } : {}), ...info(chat), type: 'reset', events: chat.events, draft: chat.draft, busy: chat.busy, context: chat.context, sessionId: chat.sessionId, commands: commands.get(chat.project.dir) || [] });
 
 // The models Claude Code offers (the same for every project), for the chat's model menu.
 let models = [];
@@ -196,6 +196,39 @@ function withWindow(chat) {
 	const c = chat.context;
 	const max = c && !c.max && windows.get(modelKey(c.model));
 	if (max) emit(chat, { ...c, max, percentage: Math.round((c.tokens / max) * 100) });
+}
+
+// ---- plan usage ----
+// The /usage figures: the plan's limits (the account's, the same for every chat, kept a minute) and the
+// conversation's cost when it runs. Asked of the running conversation, else of a short-lived one.
+let planUsage = null; // { at, plan, limits, extra }
+
+function limitsOf(u) {
+	const r = u.rate_limits || {};
+	const label = (l) => (l.kind === 'session' ? 'Current session' : l.kind === 'weekly_all' ? 'Weekly · all models' : `Weekly · ${l.scope?.model?.display_name || l.scope?.surface || 'other'}`);
+	if (Array.isArray(r.limits)) return r.limits.filter((l) => l.percent != null).map((l) => ({ label: label(l), percent: l.percent, resets: l.resets_at }));
+	const list = [['Current session', r.five_hour], ['Weekly · all models', r.seven_day], ['Weekly · Opus', r.seven_day_opus], ['Weekly · Sonnet', r.seven_day_sonnet]]
+		.filter(([, w]) => w?.utilization != null).map(([label, w]) => ({ label, percent: w.utilization, resets: w.resets_at }));
+	return [...list, ...(r.model_scoped || []).filter((m) => m.utilization != null).map((m) => ({ label: `Weekly · ${m.display_name}`, percent: m.utilization, resets: m.resets_at }))];
+}
+
+async function usage(chat, fresh) {
+	let q = chat.query;
+	const running = Boolean(q);
+	if (!running && planUsage && !fresh && Date.now() - planUsage.at < 60000) return emit(chat, { type: 'usage', ...planUsage });
+	if (!running) {
+		const { query } = await sdk;
+		q = query({ prompt: (async function* () { await new Promise(() => {}); })(), options: { cwd: chat.project.dir, persistSession: false, pathToClaudeCodeExecutable: platform.claude(), stderr: () => {} } });
+	}
+	try {
+		const u = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
+		const x = u.rate_limits?.extra_usage;
+		planUsage = { at: Date.now(), plan: u.subscription_type, available: u.rate_limits_available, limits: limitsOf(u), ...(x?.is_enabled ? { extra: { used: x.used_credits, limit: x.monthly_limit, percent: x.utilization, currency: x.currency, decimals: x.decimal_places ?? 2 } } : {}) };
+		const s = u.session;
+		emit(chat, { type: 'usage', ...planUsage, ...(running ? { session: { cost: s.total_cost_usd, added: s.total_lines_added, removed: s.total_lines_removed, api: s.total_api_duration_ms } } : {}) });
+	} finally {
+		if (!running) q.close();
+	}
 }
 
 // The transcript of the remembered conversation, shown before anything is sent.
@@ -298,6 +331,7 @@ async function run(chat) {
 				chat.interrupted = false;
 				setBusy(chat, false);
 				measure(chat, q);
+				if (!planUsage || Date.now() - planUsage.at > 60000) usage(chat).catch(() => {});
 			} else if (message.type === 'assistant' || message.type === 'user') {
 				for (const event of convert(message)) if (event.type !== 'user') emit(chat, event);
 			}
@@ -338,6 +372,9 @@ const actions = {
 		if (!chat.inbox) run(chat);
 		const content = blocks.length ? [...blocks, ...(text.trim() ? [{ type: 'text', text }] : [])] : text;
 		chat.inbox.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+	},
+	usage(chat, { fresh }) {
+		return usage(chat, fresh);
 	},
 	answer(chat, { id, choice, answers }) {
 		chat.asks.get(id)?.({ choice, answers });
