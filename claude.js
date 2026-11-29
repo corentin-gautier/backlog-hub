@@ -418,7 +418,31 @@ const actions = {
 async function sessions(project) {
 	const { listSessions } = await sdk;
 	const list = await listSessions({ dir: project.dir, limit: 40 }).catch(() => []);
-	return list.map((s) => ({ id: s.sessionId, title: s.customTitle || s.summary || s.firstPrompt || '…', at: s.lastModified }));
+	return list.map((s) => ({ id: s.sessionId, title: s.customTitle || s.summary || s.firstPrompt || '…', at: s.lastModified, archived: Boolean(s.archived) }));
+}
+
+// What Claude Code keeps of a conversation outside its transcript, by session id (under ~/.claude).
+const CONFIG = process.env.CLAUDE_CONFIG_DIR || path.join(require('node:os').homedir(), '.claude');
+const leftovers = (id) => [path.join(CONFIG, 'file-history', id), path.join(CONFIG, 'tasks', id), path.join(CONFIG, 'session-env', id), path.join(CONFIG, 'debug', `${id}.txt`)];
+
+// Archive, unarchive or delete an earlier conversation. Deleting removes its transcript, its subagents'
+// transcripts and what Claude Code keeps of it elsewhere (file history, tasks, todos, shell env, debug log).
+async function manage(project, { id, op }) {
+	if (!/^[0-9a-f-]{36}$/i.test(String(id)) || !['archive', 'unarchive', 'delete'].includes(op)) return;
+	const { archiveSession, unarchiveSession, deleteSession, getSessionInfo } = await sdk;
+	const options = { dir: project.dir };
+	if (op === 'archive') return archiveSession(id, options);
+	if (op === 'unarchive') return unarchiveSession(id, options);
+	const chat = chats.get(project.port);
+	if (chat?.sessionId === id) await actions.open(chat, {}); // the open conversation: a new one in its place
+	else if (remembered()[project.dir] === id) remember(project.dir, null);
+	const info = await getSessionInfo(id, options).catch(() => null);
+	await deleteSession(id, options).catch(() => {});
+	// The SDK leaves the subagents' folder when it can't remove it; the transcript's folder is known from the project's.
+	const folder = info?.cwd ? path.join(CONFIG, 'projects', info.cwd.replace(/[^a-zA-Z0-9]/g, '-'), id) : null;
+	const todos = await fs.promises.readdir(path.join(CONFIG, 'todos')).catch(() => []);
+	const paths = [...leftovers(id), ...(folder ? [folder] : []), ...todos.filter((f) => f.startsWith(id)).map((f) => path.join(CONFIG, 'todos', f))];
+	await Promise.all(paths.map((p) => fs.promises.rm(p, { recursive: true, force: true })));
 }
 
 function stop(port) {
@@ -499,4 +523,4 @@ function openInTerminal(project) {
 	platform.terminal(project.dir, id ? `--resume ${id}` : '');
 }
 
-module.exports = { attach, stop, sessions, files, openInTerminal, stopAll: () => [...chats.keys()].forEach(stop) };
+module.exports = { attach, stop, sessions, manage, files, openInTerminal, stopAll: () => [...chats.keys()].forEach(stop) };

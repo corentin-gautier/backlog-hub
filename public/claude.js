@@ -1042,17 +1042,45 @@ const Claude = (() => {
 		if (!box.hidden) return (box.hidden = true);
 		box.replaceChildren(h('div', 'none', '…'));
 		box.hidden = false;
-		const list = await api(`projects/${panel.port}/sessions`);
-		box.replaceChildren(...(list.length ? [] : [h('div', 'none', 'No conversations.')]));
-		for (const s of list) {
-			const item = h('button', 'item');
+		sessions(panel, box, await api(`projects/${panel.port}/sessions`));
+	}
+
+	const SESSION_ICONS = {
+		archive: '<svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9h3"/></svg>',
+		unarchive: '<svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M8 12V8.5M6.5 10 8 8.5 9.5 10"/></svg>',
+		delete: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/></svg>',
+	};
+
+	// The earlier conversations, the archived ones folded at the end; each can be archived or deleted.
+	function sessions(panel, box, list, showArchived = false) {
+		const active = list.filter((s) => !s.archived);
+		const archived = list.filter((s) => s.archived);
+		const manage = async (s, op) => sessions(panel, box, await api(`projects/${panel.port}/sessions`, 'POST', { id: s.id, op }), showArchived);
+		const row = (s) => {
+			const item = h('div', 'item');
 			item.append(h('span', 'title', s.title), h('span', 'when', new Date(s.at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })));
+			for (const [op, title] of [s.archived ? ['unarchive', 'Unarchive'] : ['archive', 'Archive'], ['delete', 'Delete']]) {
+				const button = h('button', `act ${op}`);
+				button.title = title;
+				button.innerHTML = SESSION_ICONS[op];
+				button.onclick = (event) => {
+					event.stopPropagation();
+					if (op === 'delete' && !confirm(`Delete “${s.title}”? Its transcript and files are removed for good.`)) return;
+					manage(s, op);
+				};
+				item.append(button);
+			}
 			item.onclick = () => {
 				box.hidden = true;
 				send(panel, { type: 'open', sessionId: s.id });
 			};
-			box.append(item);
-		}
+			return item;
+		};
+		box.replaceChildren(...(active.length ? active.map(row) : [h('div', 'none', 'No conversations.')]));
+		if (!archived.length) return;
+		const toggle = h('button', 'more', `${showArchived ? 'Hide' : 'Show'} archived (${archived.length})`);
+		toggle.onclick = () => sessions(panel, box, list, !showArchived);
+		box.append(toggle, ...(showArchived ? archived.map(row) : []));
 	}
 
 	function resizable(grip) {
