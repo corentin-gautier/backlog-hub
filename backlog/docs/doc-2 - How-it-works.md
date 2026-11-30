@@ -90,7 +90,7 @@ Read from `backlog/tasks/*.md` `status:` lines: `Done`, `In Progress`, anything 
 
 ## Claude Code
 
-- One conversation per project, run with the Agent SDK (`query`, Claude Code preset, the user's settings) in the project folder; the SDK process starts on the first message.
+- One conversation per project, run with the Agent SDK (`query`, Claude Code preset with an `append` telling Claude it runs in Backlog Hub and how replies render, the user's settings) in the project folder; the SDK process starts on the first message.
 - The project's current conversation id is kept in `~/Library/Application Support/Backlogs/claude.json`; its transcript is loaded (`getSessionMessages`) on connection and resumed (`resume`) on the next message, so it survives restarts.
 - Page → server: `send { text }`, `stop`, `answer { id, choice: allow|always|deny, answers }`, `mode { mode }`, `open { sessionId? }` (new or earlier conversation).
 - Server → page: `reset` (all events + state, on connection), then `user`, `text`, `delta` (streamed text), `tool`, `result`, `ask` / `answered` (permission prompts and AskUserQuestion, through `canUseTool`), `busy`, `info { model, mode }`, `commands { list }`, `error`.

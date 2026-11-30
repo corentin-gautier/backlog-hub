@@ -287,6 +287,17 @@ function canUseTool(chat) {
 	});
 }
 
+// Tells Claude where it runs: a chat panel of Backlog Hub, not a terminal, and what that panel does with its replies.
+function context(chat) {
+	const where = chat.project.port === 'home'
+		? 'the general chat on the Backlog Hub home page (no project; the working directory is the home folder)'
+		: `the chat beside the Backlog.md board of the project in ${chat.project.dir}, in a tab of Backlog Hub`;
+	return [
+		`You are running inside Backlog Hub, a Mac app that shows every Backlog.md board on this computer, in ${where}.`,
+		'The user reads you in a chat panel, not a terminal. Your replies render as Markdown (GitHub flavored): every code block gets a one-click copy button, so put commands and text to paste in fenced code blocks; inline code that looks like a file path is clickable and opens the file (code in VS Code); links open in the default browser; local images render inline.',
+	].join('\n');
+}
+
 async function run(chat) {
 	chat.inbox = inbox(); // before any await: send() pushes to it right away
 	const { query } = await sdk;
@@ -295,7 +306,7 @@ async function run(chat) {
 		options: {
 			cwd: chat.project.dir,
 			resume: chat.sessionId || undefined,
-			systemPrompt: { type: 'preset', preset: 'claude_code' },
+			systemPrompt: { type: 'preset', preset: 'claude_code', append: context(chat) },
 			includePartialMessages: true,
 			permissionMode: chat.mode || undefined, // else the user's settings decide
 			model: chat.choice || undefined, // else the default model
