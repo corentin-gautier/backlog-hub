@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-11-30
+
+### Features
+
+- **claude:** tell Claude it runs in Backlog Hub and how its replies render ([6d4b0e8](https://github.com/corentin-gautier/backlog-hub/commit/6d4b0e8))
+- **claude:** copy button on code blocks in replies ([bfeb37e](https://github.com/corentin-gautier/backlog-hub/commit/bfeb37e))
+- **claude:** archive and delete earlier conversations from the history list ([f2e03cf](https://github.com/corentin-gautier/backlog-hub/commit/f2e03cf))
+- **site:** the shared Ko-fi support band, right after the hero ([04860dc](https://github.com/corentin-gautier/backlog-hub/commit/04860dc))
+- **site:** drop the hero waves, kept for the portfolio ([2cb2d4e](https://github.com/corentin-gautier/backlog-hub/commit/2cb2d4e))
+- **site:** move the promo page onto the shared design system ([3034ede](https://github.com/corentin-gautier/backlog-hub/commit/3034ede))
+
 ## 0.4.0 — 2026-11-28
 
 ### Features
