@@ -18,6 +18,8 @@ const Claude = (() => {
 		folder: icon('M1.8 4V13h12.4V5.4H7.6L6.2 4Z'),
 		usage: icon('M1.9 12.6a6.1 6.1 0 1 1 12.2 0M8 11.3l3-3.4M8 12.8a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z'),
 		upload: icon('M8 10.5V2.5M5 5.3l3-2.8 3 2.8M2.5 10v3.5h11V10'),
+		copy: icon('M5.5 5.5V2.8h7.7v7.7h-2.7M2.8 5.5h7.7v7.7H2.8Z'),
+		copied: icon('M3.5 8.5 6.5 11.5 12.5 4.5'),
 		stop: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg>',
 	};
 	const ORDER = ['default', 'acceptEdits', 'plan', 'auto'];
@@ -50,6 +52,14 @@ const Claude = (() => {
 			a.rel = 'noopener';
 			a.title = a.getAttribute('href') || '';
 		});
+		// Code blocks get a copy button (handled in openLinks).
+		t.content.querySelectorAll('pre').forEach((pre) => {
+			const button = h('button', 'copy');
+			button.type = 'button';
+			button.title = 'Copy';
+			button.innerHTML = ICONS.copy;
+			pre.prepend(button);
+		});
 		t.content.querySelectorAll(':not(pre) > code').forEach((code) => {
 			if (!code.closest('a') && PATH.test(code.textContent.trim())) code.classList.add('path');
 		});
@@ -63,10 +73,24 @@ const Claude = (() => {
 		panel.log.addEventListener('click', (event) => {
 			const img = event.target.closest('.md img, .me img');
 			if (img) return zoom(img.src, img.dataset.path && (() => open(img.dataset.path)));
+			const copy = event.target.closest('.md pre > .copy');
+			if (copy) return copyCode(copy);
 			const link = event.target.closest('.md a, .md code.path');
 			if (!link) return;
 			event.preventDefault();
 			open(link.tagName === 'A' ? link.getAttribute('href') : link.textContent.trim());
+		});
+	}
+
+	// The code block's text to the clipboard; the icon turns into a check for a moment.
+	function copyCode(button) {
+		const pre = button.parentElement;
+		const text = (pre.querySelector('code') || pre).textContent.replace(/\n$/, '');
+		navigator.clipboard.writeText(text).then(() => {
+			button.innerHTML = ICONS.copied;
+			button.classList.add('done');
+			clearTimeout(button.timer);
+			button.timer = setTimeout(() => (button.innerHTML = ICONS.copy, button.classList.remove('done')), 1200);
 		});
 	}
 

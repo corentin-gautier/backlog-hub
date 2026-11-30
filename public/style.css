@@ -151,7 +151,12 @@ body.resizing iframe { pointer-events: none; }
 .claude code, .claude pre { font: 12px/1.45 "SF Mono", Menlo, monospace; }
 .claude .md :not(pre) > code, .claude .tool code { background: var(--soft); padding: 1px 5px; border-radius: 4px; }
 .claude pre { margin: 6px 0 0; padding: 8px 10px; background: var(--soft); border-radius: 6px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.claude .md pre { margin: 0 0 8px; }
+.claude .md pre { position: relative; margin: 0 0 8px; padding-right: 34px; }
+.claude .md pre > .copy { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; opacity: .6; transition: opacity .15s, background .15s, color .15s; }
+.claude .md pre:hover > .copy, .claude .md pre > .copy:focus-visible { opacity: 1; }
+.claude .md pre > .copy:hover { background: var(--line); color: var(--text); }
+.claude .md pre > .copy.done { opacity: 1; color: var(--done); }
+.claude .md pre > .copy svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 .claude pre .a { color: oklch(0.627 0.194 149.214); }
 .claude pre .d { color: oklch(0.637 0.237 25.331); }
 
